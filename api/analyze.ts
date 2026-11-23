@@ -1,7 +1,23 @@
-type ApiRequest = { method?: string; body?: { image?: string } };
-type ApiResponse = { status: (code: number) => ApiResponse; json: (value: unknown) => void };
+type ApiRequest = { method?: string; headers?: { origin?: string }; body?: { image?: string } };
+type ApiResponse = { status: (code: number) => ApiResponse; json: (value: unknown) => void; setHeader: (name: string, value: string) => void; end: () => void };
+
+const ALLOWED_ORIGINS = new Set([
+  'https://worldbite-rzma.vercel.app',
+  'https://worldbite-rzma-burhanuddinrta-tech.vercel.app',
+  'https://localhost',
+  'capacitor://localhost',
+  'http://localhost'
+]);
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  const origin = req.headers?.origin;
+  if (typeof origin === 'string' && ALLOWED_ORIGINS.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
+  if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST for image analysis.' });
   const endpoint = process.env.JARVIS_SNAP_URL;
   const token = process.env.JARVIS_SNAP_TOKEN;

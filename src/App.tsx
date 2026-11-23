@@ -13,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 
+const API_BASE_URL = 'https://worldbite-rzma.vercel.app';
+
 type Food = {
   id: string;
   name: string;
@@ -1334,7 +1336,7 @@ function App() {
 
     const checkForUpdates = async () => {
       try {
-        const response = await fetch(`/version.json?check=${Date.now()}`, {
+        const response = await fetch(`${API_BASE_URL}/version.json?check=${Date.now()}`, {
           cache: 'no-store',
           headers: { 'Cache-Control': 'no-cache' },
         });
@@ -1473,7 +1475,7 @@ function App() {
         image.onerror = () => { URL.revokeObjectURL(sourceUrl); reject(new Error('Could not open this photo.')); };
         image.src = sourceUrl;
       });
-      const response = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify({ image: imageData }) });
+      const response = await fetch(`${API_BASE_URL}/api/analyze`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify({ image: imageData }) });
       const responseText = await response.text();
       let result: any;
       try {
