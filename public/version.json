@@ -1,12 +1,12 @@
 {
-  "version": "2026.11.08.1",
-  "build": 2026110801,
-  "releasedAt": "2026-11-08",
-  "title": "A refreshed WorldBite is ready",
+  "version": "2026.11.23.1",
+  "build": 2026112301,
+  "releasedAt": "2026-11-23",
+  "title": "WorldBite Snap and Android fixes are ready",
   "whatsNew": [
-    "Expanded the food library from 46 to 146 dishes across regions.",
-    "Updated install metadata to use the green leaf app icon.",
-    "The in-app update notice continues to preserve your saved meal log and custom foods."
+    "Fixed Snap AI routing from the Android app and added the required cross-origin support.",
+    "Updated the production API and app-version checks.",
+    "Kept your saved meal log, custom foods, green leaf icon and expanded food library."
   ],
-  "minimumAppBuild": 2026110201
+  "minimumAppBuild": 2026110801
 }
