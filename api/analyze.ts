@@ -1,48 +1,119 @@
-type ApiRequest = { method?: string; headers?: { origin?: string }; body?: { image?: string } };
-type ApiResponse = { status: (code: number) => ApiResponse; json: (value: unknown) => void; setHeader: (name: string, value: string) => void; end: () => void };
+type ApiRequest = {
+  method?: string;
+  body?: { image?: unknown };
+};
+type ApiResponse = {
+  status: (code: number) => ApiResponse;
+  json: (value: unknown) => void;
+  setHeader: (name: string, value: string) => void;
+  end: () => void;
+};
 
-const ALLOWED_ORIGINS = new Set([
-  'https://worldbite-rzma.vercel.app',
-  'https://worldbite-rzma-burhanuddinrta-tech.vercel.app',
-  'https://localhost',
-  'capacitor://localhost',
-  'http://localhost'
-]);
+function sendJson(res: ApiResponse, status: number, body: unknown) {
+  return res.status(status).json(body);
+}
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
-  const origin = req.headers?.origin;
-  if (typeof origin === 'string' && ALLOWED_ORIGINS.has(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-  }
-  res.setHeader('Vary', 'Origin');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
+
   if (req.method === 'OPTIONS') return res.status(204).end();
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST for image analysis.' });
-  const endpoint = process.env.JARVIS_SNAP_URL;
-  const token = process.env.JARVIS_SNAP_TOKEN;
-  if (!endpoint || !token) return res.status(503).json({ error: 'Snap AI is not connected yet. Check the private Jarvis Snap connection in Vercel Environment Variables, then redeploy.' });
-  const image = req.body?.image;
-  if (typeof image !== 'string' || !/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image)) return res.status(400).json({ error: 'Please send a JPG, PNG or WebP food photo.' });
-  if (image.length > 4200000) return res.status(413).json({ error: 'The prepared photo is too large. Please choose a smaller image.' });
-  try {
-    const upstream = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ image }),
-      signal: AbortSignal.timeout(28000)
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST for image analysis.' });
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return sendJson(res, 503, {
+      error: 'Snap AI is not configured yet. Add GEMINI_API_KEY to the WorldBite Vercel Production environment variables and redeploy.'
     });
-    const responseText = await upstream.text();
-    let result;
-    try { result = JSON.parse(responseText); } catch { return res.status(502).json({ error: 'Snap AI returned an invalid response. Please try again.' }); }
+  }
+
+  const image = req.body?.image;
+  if (typeof image !== 'string') {
+    return sendJson(res, 400, { error: 'Please send a food photo as an image.' });
+  }
+
+  const match = image.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return sendJson(res, 400, { error: 'Please send a JPG, PNG or WebP food photo.' });
+  if (image.length > 4_200_000) return sendJson(res, 413, { error: 'The prepared photo is too large. Please choose a smaller image.' });
+
+  const mimeType = match[1] === 'jpg' ? 'image/jpeg' : `image/${match[1]}`;
+  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+
+  try {
+    const upstream = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              { text: 'Identify the main prepared food or drink in this photo. Estimate calories per 100 grams and a typical portion weight in grams. Return ONLY valid JSON with exactly these keys: name (string), region (string), kcalPer100g (number), portionGrams (number). Do not use markdown fences. If the image is not food, return JSON with name "Unrecognized food", region "Everywhere", kcalPer100g 0, portionGrams 150.' },
+              { inline_data: { mime_type: mimeType, data: match[2] } }
+            ]
+          }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: 'OBJECT',
+              properties: {
+                name: { type: 'STRING' },
+                region: { type: 'STRING' },
+                kcalPer100g: { type: 'NUMBER' },
+                portionGrams: { type: 'NUMBER' }
+              },
+              required: ['name', 'region', 'kcalPer100g', 'portionGrams']
+            },
+            temperature: 0.2
+          }
+        }),
+        signal: AbortSignal.timeout(28000)
+      }
+    );
+
+    const payload = await upstream.json().catch(() => null) as any;
     if (!upstream.ok) {
-      const status = upstream.status === 429 ? 429 : 502;
-      return res.status(status).json({ error: typeof result.error === 'string' ? result.error : 'Snap AI could not analyze this photo right now.' });
+      const message = payload?.error?.message;
+      console.error('Gemini Snap API error:', upstream.status, message || 'Unknown upstream error');
+      if (upstream.status === 429) return sendJson(res, 429, { error: 'Snap AI is busy or the Gemini API quota has been reached. Please try again later.' });
+      if (upstream.status === 400 || upstream.status === 404) return sendJson(res, 502, { error: 'Gemini could not process this photo. Check the Gemini model setting and try again.' });
+      if (upstream.status === 401 || upstream.status === 403) return sendJson(res, 503, { error: 'The Gemini API key is invalid or does not have access. Check GEMINI_API_KEY in WorldBite Vercel settings.' });
+      return sendJson(res, 502, { error: 'Gemini could not analyze this photo right now. Please try again.' });
     }
-    if (typeof result.name !== 'string' || typeof result.kcalPer100g !== 'number') return res.status(502).json({ error: 'Snap AI returned incomplete food details. Please try another photo.' });
-    return res.status(200).json(result);
+
+    const text = payload?.candidates?.[0]?.content?.parts
+      ?.map((part: any) => typeof part.text === 'string' ? part.text : '')
+      .join('')
+      .trim();
+    if (!text) return sendJson(res, 502, { error: 'Gemini returned no food analysis. Please try a clearer photo.' });
+
+    let result: any;
+    try {
+      result = JSON.parse(text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim());
+    } catch {
+      console.error('Gemini Snap response was not valid JSON:', text.slice(0, 300));
+      return sendJson(res, 502, { error: 'Gemini returned an unreadable food analysis. Please try again.' });
+    }
+
+    const name = typeof result.name === 'string' ? result.name.trim() : '';
+    const kcalPer100g = Number(result.kcalPer100g);
+    const portionGrams = Number(result.portionGrams);
+    if (!name || !Number.isFinite(kcalPer100g) || kcalPer100g <= 0 || kcalPer100g > 1000 ||
+        !Number.isFinite(portionGrams) || portionGrams <= 0 || portionGrams > 3000) {
+      return sendJson(res, 422, { error: 'The photo did not produce a reliable food estimate. Try a clearer photo with the food visible.' });
+    }
+
+    return sendJson(res, 200, {
+      name,
+      region: typeof result.region === 'string' && result.region.trim() ? result.region.trim() : 'Everywhere',
+      kcalPer100g: Math.round(kcalPer100g),
+      portionGrams: Math.round(portionGrams)
+    });
   } catch (error) {
-    console.error('WorldBite Snap request failed:', error);
-    return res.status(502).json({ error: 'Could not reach Snap AI. Please try again shortly.' });
+    console.error('WorldBite Gemini Snap request failed:', error);
+    return sendJson(res, 502, { error: 'Could not reach Gemini Snap AI. Please try again shortly.' });
   }
 }
